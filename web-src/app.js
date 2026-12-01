@@ -2690,9 +2690,12 @@
             if (pp) pp.match = pp.types.some(t => bd.types.includes(t));
           });
         });
-        return { plots, coins: state.coins, inv: Object.assign({}, state.inventory), pets };
+        const costs = {};
+        Object.keys(Game.BUILDINGS).forEach(k => (costs[k] = Game.buildCost(state, k)));
+        return { plots, costs, coins: state.coins, inv: Object.assign({}, state.inventory), pets };
       },
-      build: (i, k) => wrap(Game.townBuild(state, i, k)),
+      build: (x, z, k) => wrap(Game.townBuild(state, x, z, k)),
+      move: (i, x, z) => wrap(Game.townMove(state, i, x, z)),
       upgrade: i => wrap(Game.townUpgrade(state, i)),
       assign: (i, uid) => wrap(Game.townAssign(state, i, uid)),
       unassign: uid => wrap(Game.townUnassign(state, uid)),
