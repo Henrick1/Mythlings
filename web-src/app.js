@@ -117,6 +117,9 @@
   const expDraft = { curta: [], media: [], longa: [] };
 
   const ITEM_ICONS = {
+    madeira: '<rect x="3" y="8" width="16" height="8" rx="4" fill="#9a6a42"/><ellipse cx="19" cy="12" rx="3" ry="4" fill="#e3c08e"/><ellipse cx="19" cy="12" rx="1.6" ry="2.2" fill="none" stroke="#b88a56" stroke-width="1"/><path d="M6 10h7M5 13.5h9" stroke="#6e4a2e" stroke-width="1.1" stroke-linecap="round"/>',
+    pedra: '<path d="M4 16l2-7 5-3 6 2 3 6-2 4-9 1z" fill="#a39c8d"/><path d="M6 9l5-3 6 2-4 3z" fill="#c4bdae"/><path d="M13 11l4-3 3 6-7 0z" fill="#8b8378"/>',
+    minerio: '<path d="M4 16l2-7 5-3 6 2 3 6-2 4-9 1z" fill="#7d776c"/><path d="M8 11l2-2 2 1-1 3z" fill="#ff9b3d"/><path d="M13 13l2-1 1 2-2 1z" fill="#ffb54d"/><path d="M10 15l1.5-1 1 1.4-1.6.8z" fill="#5fd3ff"/>',
     fruta: '<circle cx="12" cy="14" r="7" fill="#e5484d"/><path d="M12 7c0-2 1-3 3-4" stroke="#6b4423" stroke-width="1.6" fill="none" stroke-linecap="round"/><path d="M13 6c2-1 4 0 5 1-2 1-4 1-5-1z" fill="#4caf50"/>',
     doce: '<path d="M3 9l4 3-4 3zM21 9l-4 3 4 3z" fill="#f48fb1"/><circle cx="12" cy="12" r="5.5" fill="#ec407a"/><path d="M9 10c2 1 4 3 6 4" stroke="#fff" stroke-width="1.4" fill="none" stroke-linecap="round"/>',
     petisco: '<path d="M6 8a2.5 2.5 0 1 1 3-3l6 6a2.5 2.5 0 1 1 3 3 2.5 2.5 0 1 1-3 3l-6-6a2.5 2.5 0 1 1-3-3z" fill="#d7a86e"/>',
@@ -2323,6 +2326,7 @@
   function render() {
     if (!state || !stage || Game.needsStarter(state) || !state.pet) return;
     $("egg-alert").hidden = !state.eggs.some(e => e.slot !== null && e.left <= 0);
+    if ($("town-alert")) $("town-alert").hidden = !townReady();
     const v = view();
     const info = meta[v.species] || { name: v.species, color: "#999999" };
     $("pet-name").textContent = info.name;
@@ -2658,6 +2662,90 @@
     mapUi.open();
   }
 
+  let townUi = null;
+  function townApi() {
+    const T = window.PetTypes;
+    const wrap = r => {
+      if (r && r.changed) {
+        saveState();
+        scheduleSync();
+        render();
+      }
+      return r || { changed: false };
+    };
+    return {
+      get: () => {
+        Game.catchUp(state);
+        const plots = Game.townView(state);
+        const pets = state.owned.map(uid => {
+          const sp = Game.speciesOf(state, uid);
+          const m = meta[sp] || {};
+          return { uid, sp, name: m.name || sp, types: (window.Battle && Battle.speciesInfo ? Battle.speciesInfo(sp).types : m.types) || [], lv: Game.levelOf(state, uid), party: state.party.includes(uid), working: Game.isWorking(state, uid), away: Game.isAway ? Game.isAway(state, uid) : false, dying: !!state.dying[uid] };
+        });
+        plots.forEach(p => {
+          if (!p.b) return;
+          const bd = Game.BUILDINGS[p.b];
+          p.workers.forEach(u => {
+            const pp = pets.find(x => x.uid === u);
+            if (pp) pp.match = pp.types.some(t => bd.types.includes(t));
+          });
+        });
+        return { plots, coins: state.coins, inv: Object.assign({}, state.inventory), pets };
+      },
+      build: (i, k) => wrap(Game.townBuild(state, i, k)),
+      upgrade: i => wrap(Game.townUpgrade(state, i)),
+      assign: (i, uid) => wrap(Game.townAssign(state, i, uid)),
+      unassign: uid => wrap(Game.townUnassign(state, uid)),
+      collect: i => wrap(Game.townCollect(state, i))
+    };
+  }
+
+  async function openTown() {
+    if (!window.TownView || !window.TownModels || !state || Game.needsStarter(state)) return;
+    await ensurePets(state.owned.map(u => Game.speciesOf(state, u)));
+    if (!townUi)
+      townUi = TownView.mount($("town-view"), {
+        THREE: window.THREE,
+        kit: window.PetKit,
+        Pets: window.Pets,
+        Game,
+        api: townApi(),
+        reduceMotion: window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+        itemIcon: id => itemIcon(id),
+        thumb: sp => (window.PetStage && window.THREE && hasPet(sp) ? PetStage.thumbnail(window.THREE, window.PetKit, window.Pets, sp, 256, true) : null),
+        typeName: t => (window.PetTypes && PetTypes.INFO[t] ? PetTypes.INFO[t].name : t),
+        typeColor: t => (window.PetTypes && PetTypes.INFO[t] ? PetTypes.INFO[t].color : "#999"),
+        toast: msg => showToast(msg),
+        onCollect: got => {
+          const n = Object.values(got || {}).reduce((a, b) => a + b, 0);
+          if (n) {
+            bagNew += n;
+            showBagNew();
+          }
+        },
+        onClose: () => closeTown()
+      });
+    $("town-view").hidden = false;
+    if (habitat) habitat.stop();
+    townUi.open();
+  }
+
+  function townReady() {
+    if (!state || !state.town) return false;
+    const v = Game.townView(state);
+    return v.some(p => p.b && Object.values(p.stock).reduce((a, b) => a + b, 0) >= p.cap * 0.5);
+  }
+
+  function closeTown() {
+    if (townUi) townUi.close();
+    $("town-view").hidden = true;
+    if (habitat && !$("game-view").hidden) {
+      habitat.resize();
+      habitat.start();
+    }
+    render();
+  }
+
   function closeMap(resume) {
     if (mapUi) mapUi.close();
     $("map-view").hidden = true;
@@ -2682,6 +2770,7 @@
   function enterAuth(message) {
     if (battleUi && !$("battle-view").hidden) closeBattle();
     if (!$("map-view").hidden) closeMap(false);
+    if (!$("town-view").hidden) closeTown();
     clearTimeout(syncTimer);
     stopLive();
     $("password").value = "";
@@ -2925,6 +3014,7 @@
       });
     });
     $("battle-btn").addEventListener("click", () => openMap());
+    $("town-btn").addEventListener("click", () => openTown());
     $("coins-btn").addEventListener("click", () => openShop());
     $("bag-shop").addEventListener("click", () => openShop());
     $("dex-btn").addEventListener("click", () => {
@@ -3062,6 +3152,8 @@
       await loadScriptSafe("lib/battle-stage.js");
       await loadScriptSafe("lib/battle-ui.js");
       await loadScriptSafe("lib/map.js");
+      await loadScriptSafe("lib/town-models.js");
+      await loadScriptSafe("lib/town.js");
       await loadScript("pets-list.js");
     } catch (err) {
       let tries = 0;
