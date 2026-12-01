@@ -2692,10 +2692,11 @@
         });
         const costs = {};
         Object.keys(Game.BUILDINGS).forEach(k => (costs[k] = Game.buildCost(state, k)));
-        return { plots, costs, coins: state.coins, inv: Object.assign({}, state.inventory), pets };
+        return { plots, paths: state.town.paths.map(p => p.slice()), costs, coins: state.coins, inv: Object.assign({}, state.inventory), pets };
       },
       build: (x, z, k) => wrap(Game.townBuild(state, x, z, k)),
       move: (i, x, z) => wrap(Game.townMove(state, i, x, z)),
+      path: (x, z, on) => wrap(Game.townPath(state, x, z, on)),
       upgrade: i => wrap(Game.townUpgrade(state, i)),
       assign: (i, uid) => wrap(Game.townAssign(state, i, uid)),
       unassign: uid => wrap(Game.townUnassign(state, uid)),
